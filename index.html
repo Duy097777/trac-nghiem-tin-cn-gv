@@ -669,19 +669,21 @@
           </div>
         </div>
 
-        <!-- Lọc nhanh phạm vi tuần ngay trên trang chính (chỉ hiện ở bản GV hoặc khi chưa khóa phạm vi) -->
+        <!-- Lọc nhanh phạm vi tuần ngay trên trang chính (dùng cho cả GV và file học sinh để ôn theo từng bài) -->
         <div class="week-quick-box" id="start-week-filter-box">
-          <div style="font-size:13.5px; font-weight:800; color:var(--blue-dark);">📅 Lọc nhanh phạm vi Tuần để luyện tập ngay:</div>
+          <div style="font-size:13.5px; font-weight:800; color:var(--blue-dark);">📅 Chọn phạm vi Tuần để ôn tập theo từng bài:</div>
           <div class="week-quick-row">
             <span style="font-size:13px; font-weight:700;">Từ tuần</span>
-            <select id="start-w-from" class="select" style="width:92px; padding:6px 8px;" onchange="onStartWeekChange()"></select>
+            <select id="start-w-from" class="select" style="width:118px; padding:6px 8px;" onchange="onStartWeekChange()"></select>
             <span style="font-size:13px; font-weight:700;">đến tuần</span>
-            <select id="start-w-to" class="select" style="width:92px; padding:6px 8px;" onchange="onStartWeekChange()"></select>
-            <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(1,35)">Cả năm</button>
-            <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(1,12)">T1–12</button>
-            <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(10,12)">T10–12</button>
-            <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(1,16)">HK I</button>
-            <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(19,33)">HK II</button>
+            <select id="start-w-to" class="select" style="width:118px; padding:6px 8px;" onchange="onStartWeekChange()"></select>
+            <button class="btn btn-outline btn-sm" id="btn-week-reset" onclick="resetStartWeekToExportRange()">Tất cả</button>
+            <span id="start-week-presets" style="display:inline-flex; gap:6px; flex-wrap:wrap;">
+              <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(1,12)">T1–12</button>
+              <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(10,12)">T10–12</button>
+              <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(1,16)">HK I</button>
+              <button class="btn btn-outline btn-sm" onclick="setStartWeekRange(19,33)">HK II</button>
+            </span>
           </div>
         </div>
 
@@ -957,6 +959,9 @@
             <label style="display:flex; align-items:center; gap:7px; font-weight:700; font-size:13.5px; cursor:pointer; color:var(--green);">
               <input type="checkbox" id="exp-auto-next" checked /> ⏩ Tự động chuyển câu sau khi chấm (thi đủ 100% số câu đã chọn)
             </label>
+            <label style="display:flex; align-items:center; gap:7px; font-weight:700; font-size:13.5px; cursor:pointer; color:var(--blue-dark);">
+              <input type="checkbox" id="exp-student-week-filter" checked /> 📅 Cho phép học sinh chọn Từ tuần → đến tuần để ôn theo từng bài
+            </label>
             <label style="display:flex; align-items:center; gap:7px; font-weight:700; font-size:13.5px; cursor:pointer;">
               <input type="checkbox" id="exp-lock" checked /> 🔒 Khóa chế độ Học sinh (ẩn nút Quản trị & đáp án; mở lại bằng Ctrl+Shift+G)
             </label>
@@ -967,7 +972,6 @@
         </div>
 
         <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end;">
-          <button class="btn btn-outline" onclick="exportFullBackupHTML()">💾 Đóng gói bản Giáo viên (đủ 35 tuần)</button>
           <button class="btn btn-red btn-lg" onclick="exportFilteredStudentHTML()">📦 XUẤT FILE HTML CHO HỌC SINH THI</button>
         </div>
       </div>
@@ -1345,6 +1349,7 @@ let selectedGrade = 3;
 let selectedSubject = "tin3";
 let startWeekFrom = 1;
 let startWeekTo = 35;
+let startWeekInitialized = false;
 let currentAuthRole = null; // null | "teacher" | "admin"
 let pendingAuthRole = "admin";
 let pendingAdminTab = "export";
@@ -1515,6 +1520,65 @@ function initWeekDropdowns() {
   document.getElementById("exp-w-to").value = "12";
 }
 
+function getExportWeekBounds() {
+  if (!IS_EXPORTED_EXAM && !appData.config.lockedMode) {
+    return { minW: 1, maxW: 35 };
+  }
+  const weeks = appData.questions
+    .map(q => Number(q.week))
+    .filter(w => Number.isFinite(w) && w >= 1 && w <= 35);
+  const dataMin = weeks.length ? Math.min(...weeks) : 1;
+  const dataMax = weeks.length ? Math.max(...weeks) : 35;
+  const cfgMin = Number(appData.config.weekFrom);
+  const cfgMax = Number(appData.config.weekTo);
+  const minW = (Number.isFinite(cfgMin) && cfgMin >= 1 && cfgMin <= 35) ? Math.min(cfgMin, dataMin) : dataMin;
+  const maxW = (Number.isFinite(cfgMax) && cfgMax >= 1 && cfgMax <= 35) ? Math.max(cfgMax, dataMax) : dataMax;
+  return { minW: Math.min(minW, maxW), maxW: Math.max(minW, maxW) };
+}
+
+function syncStartWeekControls() {
+  const { minW, maxW } = getExportWeekBounds();
+  const opts = [];
+  for (let w = minW; w <= maxW; w++) {
+    let label = "Tuần " + w;
+    if (w === 17) label += " (Ôn HKI)";
+    else if (w === 18) label += " (KT HKI)";
+    else if (w === 34) label += " (Ôn HKII)";
+    else if (w === 35) label += " (KT HKII)";
+    opts.push(`<option value="${w}">${label}</option>`);
+  }
+  const html = opts.join("");
+  const selFrom = document.getElementById("start-w-from");
+  const selTo = document.getElementById("start-w-to");
+  if (selFrom) selFrom.innerHTML = html;
+  if (selTo) selTo.innerHTML = html;
+
+  if (!startWeekInitialized) {
+    startWeekFrom = minW;
+    startWeekTo = maxW;
+    startWeekInitialized = true;
+  } else {
+    startWeekFrom = Math.max(minW, Math.min(maxW, startWeekFrom));
+    startWeekTo = Math.max(startWeekFrom, Math.min(maxW, startWeekTo));
+  }
+  if (selFrom) selFrom.value = String(startWeekFrom);
+  if (selTo) selTo.value = String(startWeekTo);
+
+  const resetBtn = document.getElementById("btn-week-reset");
+  if (resetBtn) {
+    resetBtn.textContent = (minW === 1 && maxW === 35) ? "Cả năm" : `Tất cả (T${minW}–T${maxW})`;
+  }
+  const presets = document.getElementById("start-week-presets");
+  if (presets) {
+    presets.classList.toggle("hidden", IS_EXPORTED_EXAM || Boolean(appData.config.lockedMode));
+  }
+}
+
+function resetStartWeekToExportRange() {
+  const { minW, maxW } = getExportWeekBounds();
+  setStartWeekRange(minW, maxW);
+}
+
 function applyBranding() {
   const c = appData.config;
   document.getElementById("hdr-school").textContent = c.schoolName || "TRƯỜNG TIỂU HỌC AN NHƠN ĐÔNG";
@@ -1525,8 +1589,10 @@ function applyBranding() {
   document.getElementById("res-school").textContent = c.schoolName || "TRƯỜNG TIỂU HỌC AN NHƠN ĐÔNG";
   document.getElementById("badge-bank").textContent = `📚 ${appData.questions.length} câu hỏi`;
 
+  syncStartWeekControls();
+  const { minW, maxW } = getExportWeekBounds();
   const scopeBadge = document.getElementById("badge-scope");
-  if (c.scopeLabel) {
+  if (startWeekFrom === minW && startWeekTo === maxW && c.scopeLabel) {
     scopeBadge.textContent = "📅 " + c.scopeLabel;
   } else {
     scopeBadge.textContent = (startWeekFrom === 1 && startWeekTo === 35)
@@ -1548,12 +1614,13 @@ function applyBranding() {
       : "Chế độ hiện tại: Chọn đáp án câu nào sẽ biết Đúng/Sai & Giải thích ngay câu đó và làm đủ số câu đã chọn!")
     : "Chế độ Kiểm tra: Học sinh làm xong tất cả các câu rồi bấm Nộp bài để chấm điểm.";
 
-  // Khóa chế độ học sinh
+  // Khóa chế độ học sinh (nhưng vẫn mở bộ lọc Từ tuần -> đến tuần nếu GV cho phép)
   const locked = Boolean(c.lockedMode);
+  const allowWeekFilter = c.allowStudentWeekFilter !== false;
   document.getElementById("btn-admin").classList.toggle("hidden", locked);
   document.getElementById("btn-quick-export").classList.toggle("hidden", locked);
   document.getElementById("teacher-quick-bar").classList.toggle("hidden", locked);
-  document.getElementById("start-week-filter-box").classList.toggle("hidden", IS_EXPORTED_EXAM || locked);
+  document.getElementById("start-week-filter-box").classList.toggle("hidden", (IS_EXPORTED_EXAM || locked) && !allowWeekFilter);
 
   // Thiết lập số câu mặc định
   const cntSel = document.getElementById("inp-count");
@@ -1588,9 +1655,10 @@ function setupAvailableGradesAndSubjects() {
 }
 
 function getQuestionsForStartSubject(sid) {
+  const allowWeekFilter = appData.config.allowStudentWeekFilter !== false;
   return appData.questions.filter(q => {
     if (q.subject !== sid) return false;
-    if (IS_EXPORTED_EXAM || appData.config.lockedMode) return true;
+    if ((IS_EXPORTED_EXAM || appData.config.lockedMode) && !allowWeekFilter) return true;
     const w = Number(q.week) || 1;
     return w >= startWeekFrom && w <= startWeekTo;
   });
@@ -1645,13 +1713,25 @@ function pickSubject(sid) {
 function updateSubjectLessonPreview() {
   const box = document.getElementById("subject-lesson-preview");
   const qs = getQuestionsForStartSubject(selectedSubject);
-  const lessons = [...new Set(qs.map(q => q.topic).filter(Boolean))];
+  const lessonMap = new Map();
+  qs.forEach(q => {
+    if (!q.topic) return;
+    if (!lessonMap.has(q.topic)) lessonMap.set(q.topic, { weeks: new Set(), count: 0 });
+    const info = lessonMap.get(q.topic);
+    if (q.week) info.weeks.add(Number(q.week));
+    info.count++;
+  });
+  const lessons = [...lessonMap.entries()];
   if (!qs.length) {
     box.innerHTML = `⚠️ Không có câu hỏi nào của môn <b>${SUBJECTS[selectedSubject]?.name || ""}</b> trong khoảng Tuần ${startWeekFrom}–${startWeekTo}. Hãy mở rộng khoảng tuần!`;
     return;
   }
-  const preview = lessons.slice(0, 4).map(t => "• " + escapeHtml(t)).join("<br>");
-  const more = lessons.length > 4 ? `<br><i>... và ${lessons.length - 4} bài học khác (${lessons.length} bài)</i>` : "";
+  const preview = lessons.slice(0, 5).map(([t, info]) => {
+    const wk = formatWeeks([...info.weeks]);
+    const wkTag = wk ? ` <span style="color:#1D4ED8; font-weight:700;">(${wk})</span>` : "";
+    return `• ${escapeHtml(t)}${wkTag}`;
+  }).join("<br>");
+  const more = lessons.length > 5 ? `<br><i>... và ${lessons.length - 5} bài học khác (${lessons.length} bài)</i>` : "";
   box.innerHTML = `<b>📖 Nội dung gồm ${lessons.length} bài (${qs.length} câu):</b><br>${preview}${more}`;
 }
 
@@ -1663,9 +1743,15 @@ function onStartWeekChange() {
   startWeekTo = t;
   document.getElementById("start-w-from").value = String(f);
   document.getElementById("start-w-to").value = String(t);
-  document.getElementById("badge-scope").textContent = (f === 1 && t === 35)
-    ? "📅 Toàn bộ 35 tuần (PPCT)"
-    : `📅 Tuần ${f} → Tuần ${t}`;
+  const { minW, maxW } = getExportWeekBounds();
+  const scopeBadge = document.getElementById("badge-scope");
+  if (f === minW && t === maxW && appData.config.scopeLabel) {
+    scopeBadge.textContent = "📅 " + appData.config.scopeLabel;
+  } else {
+    scopeBadge.textContent = (f === 1 && t === 35)
+      ? "📅 Toàn bộ 35 tuần (PPCT)"
+      : `📅 Tuần ${f} → Tuần ${t}`;
+  }
   renderSubjectCards();
 }
 
@@ -1720,7 +1806,13 @@ function startQuiz(customPool = null, customScope = null) {
 
   const prepared = prepareQuestionsForRun(pool, countLimit);
   const subName = customPool ? "Đề chọn thử" : (SUBJECTS[selectedSubject]?.name || "");
-  const scopeLabel = customScope || appData.config.scopeLabel || ((startWeekFrom === 1 && startWeekTo === 35) ? "Cả năm (T1–T35)" : `Tuần ${startWeekFrom}–${startWeekTo}`);
+  const { minW, maxW } = getExportWeekBounds();
+  const isCustomWeekPick = (startWeekFrom !== minW || startWeekTo !== maxW);
+  const scopeLabel = customScope || (
+    isCustomWeekPick
+      ? (startWeekFrom === startWeekTo ? `Tuần ${startWeekFrom}` : `Tuần ${startWeekFrom}–${startWeekTo}`)
+      : (appData.config.scopeLabel || ((startWeekFrom === 1 && startWeekTo === 35) ? "Cả năm (T1–T35)" : `Tuần ${startWeekFrom}–${startWeekTo}`))
+  );
 
   clearAutoNext();
   clearInterval(quizState.timerHandle);
@@ -2499,12 +2591,17 @@ function exportFilteredStudentHTML() {
   const instantFb = document.getElementById("exp-feedback-mode").value === "instant";
   const expAutoEl = document.getElementById("exp-auto-next");
   const autoNext = expAutoEl ? expAutoEl.checked : true;
+  const expWeekFilterEl = document.getElementById("exp-student-week-filter");
+  const allowStudentWeekFilter = expWeekFilterEl ? expWeekFilterEl.checked : true;
   const qCount = Number(document.getElementById("exp-qcount").value);
   const timeLimit = Number(document.getElementById("exp-timelimit").value) || 0;
   const lockMode = document.getElementById("exp-lock").checked;
   const useB64 = document.getElementById("exp-encode").checked;
 
   const presentSubs = [...new Set(qs.map(q => q.subject))];
+  const qWeeks = qs.map(q => Number(q.week)).filter(w => Number.isFinite(w) && w >= 1 && w <= 35);
+  const exportMinW = qWeeks.length ? Math.min(...qWeeks) : f;
+  const exportMaxW = qWeeks.length ? Math.max(...qWeeks) : t;
   const scopeLabel = (f === 1 && t === 35)
     ? `Cả năm (${expSelectedLessons.size} bài)`
     : `Tuần ${f} → Tuần ${t} (${expSelectedLessons.size} bài)`;
@@ -2521,7 +2618,10 @@ function exportFilteredStudentHTML() {
       lockedMode: lockMode,
       apiKey: "", // Tuyệt đối không đóng gói API Key vào file học sinh
       allowedSubjects: presentSubs,
-      scopeLabel: scopeLabel
+      scopeLabel: scopeLabel,
+      weekFrom: exportMinW,
+      weekTo: exportMaxW,
+      allowStudentWeekFilter: allowStudentWeekFilter
     },
     questions: qs,
     history: []
@@ -2534,17 +2634,6 @@ function exportFilteredStudentHTML() {
 
   buildStandaloneHTML(payloadObj, filename);
   toast(`📦 Đã xuất file "${filename}" (${qs.length} câu hỏi, ${instantFb ? "biết đúng/sai ngay" : "nộp bài mới chấm"})!`, "ok");
-}
-
-function exportFullBackupHTML() {
-  const backupData = {
-    config: { ...appData.config, lockedMode: false, allowedSubjects: [], scopeLabel: "" },
-    questions: appData.questions,
-    history: appData.history
-  };
-  const payloadObj = { format: "plain", version: "2026.3", exportId: "", data: backupData };
-  buildStandaloneHTML(payloadObj, "Ban_GiaoVien_TracNghiem_TH_CN_345_Full.html");
-  toast("💾 Đã lưu bản Giáo viên đầy đủ (toàn bộ 35 tuần)!", "ok");
 }
 
 // ===================== 7. QUẢN LÍ NGÂN HÀNG CÂU HỎI =====================
